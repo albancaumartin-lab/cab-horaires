@@ -24,7 +24,7 @@ export function installV05({$,getDB,getRecords,refresh,confirmation,message,spac
   for(const g of ledger.sort((a,b)=>a.kind.localeCompare(b.kind)||a.vintage-b.vintage)){
    const section=document.createElement('div');section.className='absence-item';
    const title=document.createElement('strong');title.textContent=`${g.kind} · ${g.vintage} · ${fmt(g.amount)} j · ${g.status==='confirmed'?'Attribution RH confirmée':'Prévision non acquise'}`;
-   const details=document.createElement('p');details.className='muted';details.textContent=`Du ${g.validFrom} au ${g.validUntil} · Réalisés affectés : ${fmt(g.used)} j · Réservés : ${fmt(g.reserved)} j · ${g.status==='confirmed'?`Disponible théorique (déclarations enregistrées) : ${fmt(g.available)} j`:'Disponible non calculé'} · Source : ${g.source}`;
+   const details=document.createElement('p');details.className='muted';details.textContent=`Du ${g.validFrom} au ${g.validUntil} · Réalisés affectés : ${fmt(g.used)} j · Réservés : ${fmt(g.reserved)} j · ${g.bonus?`Fractionnement : +${fmt(g.bonus)} j · `:''}${g.reduction?`Réduction maladie (estimée) : −${fmt(g.reduction)} j · `:''}${g.status==='confirmed'?`Disponible théorique (déclarations enregistrées) : ${fmt(g.available)} j`:'Disponible non calculé'} · Source : ${g.source}`;
    section.append(title,details,newButton('Modifier',()=>openGrant(g)));grantList.append(section);
   }
   const issues=rightsIssues(data.grants,data.absences);

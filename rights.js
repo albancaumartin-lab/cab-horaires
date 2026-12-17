@@ -1,4 +1,4 @@
-import {absenceDays,fraction} from './calendar.js';
+import {absenceDays,fraction,nonWorkingReason,dateStep} from './calendar.js';
 import {validate,minute} from './core.js';
 
 export const RIGHTS_KINDS=['CP','RTT'];
@@ -24,11 +24,36 @@ export function useByVintage(absences,kind,vintage,asOf='9999-12-31',reserveThro
  }
  return {used,reserved,unassignedUsed,unassignedReserved};
 }
+// Réduction des RTT pour arrêt maladie (règlement CAB §4.2, « à due proportion ») :
+// estimation selon le quotient 228 jours ouvrés / 18 RTT ; 1 RTT perdu par tranche complète.
+export const SICK_QUOTIENT=228/18;
+function confirmedDays(absences,kind,test){let n=0;for(const a of absences){if(a.kind!==kind||a.status!=='confirmed')continue;for(const p of absenceDays(a))if(test(p.date,a))n+=fraction(p.part);}return n;}
+export function sickDays(absences,year){return confirmedDays(absences,'MALADIE',d=>d.startsWith(year+'-'));}
+export function rttSickReduction(absences,year){return Math.floor(sickDays(absences,year)/SICK_QUOTIENT+1e-9);}
+// Jours de fractionnement (décret 85-1250) : CP de l'année pris du 1er janvier au 30 avril et du 1er novembre au 31 décembre.
+export function fractionDays(absences,year){
+ const n=confirmedDays(absences,'CP',(d,a)=>d.startsWith(year+'-')&&(a.vintage===year||a.vintage==null||a.vintage==='')&&(d.slice(5)<='04-30'||d.slice(5)>='11-01'));
+ return {taken:n,bonus:n>=8?2:n>=5?1:0};
+}
+// Récupérations cadre A : mission validée un week-end ou un jour férié → ½ journée (jusqu'à 3 h 48) ou 1 journée,
+// à prendre dans les 2 semaines (4 au plus avec accord). Consommation par les absences « Récupération », dans l'ordre.
+export function recupLedger(exceptional,absences,today='9999-12-31'){
+ const missions=exceptional.filter(x=>nonWorkingReason(x.date)).sort((a,b)=>a.date.localeCompare(b.date))
+  .map(x=>({date:x.date,status:x.status,credit:x.minutes>228?1:0.5,deadline:dateStep(x.date,14),limit:dateStep(x.date,28)}));
+ const valid=missions.filter(m=>m.status==='validated');
+ let taken=confirmedDays(absences,'RECUP',()=>true),reserved=0;
+ for(const a of absences)if(a.kind==='RECUP'&&a.status==='planned')for(const p of absenceDays(a))reserved+=fraction(p.part);
+ const earned=valid.reduce((n,m)=>n+m.credit,0),pending=missions.filter(m=>m.status!=='validated').reduce((n,m)=>n+m.credit,0);
+ let left=taken+reserved;const open=[];
+ for(const m of valid){const use=Math.min(left,m.credit);left-=use;const remaining=m.credit-use;if(remaining>0)open.push({...m,remaining,overdue:today>m.deadline});}
+ return {earned,pending,taken,reserved,available:earned-taken-reserved,open,missions};
+}
 export function rightsLedger(grants,absences,asOf='9999-12-31',consumedThrough=asOf){
  const rows=[];
  for(const g of grants){validateGrant(g);const usage=useByVintage(absences,g.kind,g.vintage,consumedThrough,g.validUntil);
  const active=g.status==='confirmed' && g.validFrom<=asOf && g.validUntil>=asOf;
- rows.push({...g,...usage,available:g.status==='confirmed'?g.amount-usage.used-usage.reserved:null,active,expired:g.validUntil<asOf});
+ const bonus=g.kind==='CP'?fractionDays(absences,g.vintage).bonus:0,reduction=g.kind==='RTT'?rttSickReduction(absences,g.vintage):0;
+ rows.push({...g,...usage,bonus,reduction,available:g.status==='confirmed'?g.amount+bonus-reduction-usage.used-usage.reserved:null,active,expired:g.validUntil<asOf});
  }
  return rows;
 }

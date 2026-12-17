@@ -3,7 +3,7 @@ import {KINDS,PARTS,STATUSES,dayContext,monthMatrix,periodMonths,holidayName,non
 import {PLACES,applyPlace,placeSummary,countPlaces} from './places.js';
 import {openStore,readAll,save,setPlace,changeDayType,putAbsence,buildBackup,validateBackup,restoreBackup} from './store.js';
 import {summaryHours,summaryLeave} from './reports.js';
-import {rightsLedger,rightsIssues,exceptionalTotals,useByVintage} from './rights.js';
+import {rightsLedger,rightsIssues,exceptionalTotals,useByVintage,recupLedger,sickDays,rttSickReduction,fractionDays,SICK_QUOTIENT} from './rights.js';
 import {installV05} from './v05-ui.js';
 import {auditDescription} from './audit-view.js';
 import {estimatedDeparture,projectedWork,formatClock,reviewedTotals} from './home-forecast.js';
@@ -55,6 +55,8 @@ function renderForecastHome(result,needsReview){
   const field=$(kind==='CP'?'remainingCP':'remainingRTT');
   field.textContent=!grants.length?'—':grants.length>1?'Voir droits':`${grants[0].available.toLocaleString('fr-FR')} j`;
  }
+ const recup=recupLedger(records.exceptional,records.absences,now),showRecup=Boolean(recup.earned||recup.taken||recup.reserved);
+ $('remainingRecupLabel').hidden=$('remainingRecup').hidden=!showRecup;$('remainingRecup').textContent=`${recup.available.toLocaleString('fr-FR')} j`;
  $('punchStatus').textContent=$('state').textContent;
  const labels=context.half?HALF_LABELS:LABELS;
  const titles=context.half?['Arrivée','Départ']:['Arrivée matin','Départ midi','Reprise après-midi','Départ soir'];
@@ -130,6 +132,7 @@ function renderPending(){
  for(const d of records.days){if(d.date>=now||(!d.times.length&&!d.historyKnownHours?.some(Boolean)&&!d.historyIssues?.length))continue;const c=dayContext(d.date,d,records.absences);if(c.isWorking&&(c.incompatible||d.times.length<(c.half?2:4)||d.historyIssues?.length))tasks.push({date:d.date,text:`${d.date} · Pointages incomplets`});}
  for(const a of records.absences){if(a.status==='planned'&&a.start<now)tasks.push({date:a.start,text:`${a.start} · Absence prévue à confirmer (${KINDS[a.kind]})`});
  if(a.status==='confirmed'&&a.kind==='AUTRE')tasks.push({date:a.start,text:`${a.start} · Règle RH à préciser (${a.label})`});}
+ for(const m of recupLedger(records.exceptional,records.absences,now).open)tasks.push({date:m.date,text:`${m.date} · Récupération de ${m.remaining.toLocaleString('fr-FR')} j à prendre avant le ${m.overdue?m.limit+' (délai de 2 semaines dépassé, 4 max avec accord)':m.deadline}`});
  if(v05?.renderBackupReminder() && records.days.length)tasks.push({date:now,text:'Sauvegarde JSON à vérifier (30 jours / première sauvegarde)'});
  for(const issue of rightsIssues(records.grants,records.absences).slice(0,4))tasks.push({date:now,text:'Droits CP/RTT : '+issue});
  tasks.sort((a,b)=>a.date.localeCompare(b.date));$('pendingCard').hidden=!tasks.length;
@@ -208,9 +211,12 @@ function renderBilans(){
   if(current.incomplete||current.uncertain||current.provisional||ann.incomplete||ann.uncertain||ann.provisional)rows.push(['Fiabilité du bilan','PROVISOIRE — absences à confirmer / journées à régulariser / règles RH']);
  }else if($('bilanTab').value==='leave'){
   const leave=summaryLeave(records.absences,start,end);
-  for(const [key,label] of [['CP','Congés payés'],['RTT','RTT'],['AUTRE','Autres absences']]){
+  for(const [key,label] of [['CP','Congés payés'],['RTT','RTT'],['MALADIE','Arrêts maladie'],['RECUP','Récupérations'],['AUTRE','Autres absences']]){
    rows.push([`${label} · réalisés`,`${leave[key].confirmed.toLocaleString('fr-FR')} j`],[`${label} · prévus`,`${leave[key].planned.toLocaleString('fr-FR')} j`]);
   }
+  const year=Number(end.slice(0,4)),sick=sickDays(records.absences,year),frac=fractionDays(records.absences,year);
+  if(sick)rows.push([`Maladie ${year} · réduction RTT estimée`,`${rttSickReduction(records.absences,year)} j (${sick.toLocaleString('fr-FR')} j d’arrêt ; 1 RTT par ${SICK_QUOTIENT.toLocaleString('fr-FR',{maximumFractionDigits:2})} j)`]);
+  rows.push([`Fractionnement ${year}`,`${frac.bonus} j acquis (${frac.taken.toLocaleString('fr-FR')} j de CP hors mai-octobre ; 5 j → 1, 8 j → 2)`]);
   const ledger=rightsLedger(records.grants,records.absences,end);
   if(!ledger.length)rows.push(['Droits disponibles','Non calculés — attributions RH à renseigner']);
   else for(const g of ledger){rows.push([`${g.kind} ${g.vintage} · attribution (${g.status==='confirmed'?'RH confirmée':'provisoire'})`,`${g.amount.toLocaleString('fr-FR')} j`],[`${g.kind} ${g.vintage} · réalisés / réservés`,`${g.used.toLocaleString('fr-FR')} / ${g.reserved.toLocaleString('fr-FR')} j`],[`${g.kind} ${g.vintage} · disponible`,g.available===null?'Non calculé — attribution provisoire':`${g.available.toLocaleString('fr-FR')} j${g.expired?' · EXPIRÉ':''}`]);}
@@ -220,7 +226,7 @@ function renderBilans(){
   let declared=0;
   for(const [code,label] of Object.entries(PLACES)){const p=places[code];if(!p.total)continue;declared+=p.total;rows.push([label,`${plural(p.full,'journée')} · ${plural(p.half,'demi-journée')} · ${fr(p.total)} j`]);}
   rows.push(declared?['Total renseigné',`${fr(declared)} j`]:['Type de journée','Aucun lieu renseigné sur la période']);
- }else {const ex=exceptionalTotals(records.exceptional,start,end);rows.push(['À faire valider',duration(ex.pending)],['Validées',duration(ex.validated)],['Total déclaré',duration(ex.pending+ex.validated)],['Intégration au solde horaire','Aucune · traitement administratif distinct']);}
+ }else {const ex=exceptionalTotals(records.exceptional,start,end);const rc=recupLedger(records.exceptional,records.absences,localDate());rows.push(['Récupérations acquises (week-end / férié validés)',`${rc.earned.toLocaleString('fr-FR')} j`],['Récupérations en attente de validation',`${rc.pending.toLocaleString('fr-FR')} j`],['Récupérations prises / prévues',`${rc.taken.toLocaleString('fr-FR')} / ${rc.reserved.toLocaleString('fr-FR')} j`],['Récupérations restantes',`${rc.available.toLocaleString('fr-FR')} j`]);rows.push(['À faire valider',duration(ex.pending)],['Validées',duration(ex.validated)],['Total déclaré',duration(ex.pending+ex.validated)],['Intégration au solde horaire','Aucune · traitement administratif distinct']);}
  addLines($('bilanResult'),rows);
  $('exceptionalCard').hidden=$('bilanTab').value!=='exceptional';
  const details=[];

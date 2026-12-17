@@ -1,5 +1,5 @@
 const PREFIX='cab-shell-'+encodeURIComponent(new URL(self.registration.scope).pathname)+'-';
-const CACHE=PREFIX+'v1.1-lieu';
+const CACHE=PREFIX+'v1.2';
 const FILES=['./','./index.html','./style.css','./core.js','./calendar.js','./reports.js','./store.js','./app.js','./home-forecast.js','./audit-view.js','./rights.js','./excel-file.js','./import-core.js','./v05-ui.js','./places.js','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png','./tests.html','./browser-tests.js','./preparation.html','./preparation.js'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES))));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith(PREFIX)&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

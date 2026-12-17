@@ -1,5 +1,5 @@
 import {START,TARGET,validate} from './core.js';
-export const KINDS = {CP:'Congés payés (CP)',RTT:'RTT',AUTRE:'Autre absence'};
+export const KINDS = {CP:'Congés payés (CP)',RTT:'RTT',MALADIE:'Arrêt maladie',RECUP:'Récupération',AUTRE:'Autre absence'};
 export const STATUSES = {planned:'Prévue',confirmed:'Confirmée',cancelled:'Annulée'};
 export const PARTS = {FULL:'Journée entière',AM:'Matin',PM:'Après-midi'};
 const asUTC=date=>new Date(date+'T12:00:00Z');
@@ -15,7 +15,8 @@ export function holidayName(date){
  const h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k+7)%7,m=Math.floor((a+11*h+22*l)/451);
  const month=Math.floor((h+l-7*m+114)/31),day=(h+l-7*m+114)%31+1;
  const easter=`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
- for(const [diff,label] of [[1,'Lundi de Pâques'],[39,'Ascension'],[50,'Lundi de Pentecôte']])if(dateStep(easter,diff)===date)return label;
+ // Lundi de Pentecôte : jour ouvré à la CAB (RTT fixe imposé, à poser comme RTT).
+ for(const [diff,label] of [[1,'Lundi de Pâques'],[39,'Ascension']])if(dateStep(easter,diff)===date)return label;
  return null;
 }
 export function nonWorkingReason(date){
@@ -67,7 +68,7 @@ export function dayContext(date,day,absences=[]){
  const leaveAbsent=leave.includes('AM')&&leave.includes('PM');
  // Les CP/RTT prévus déterminent l'organisation d'une journée mixte,
  // sans jamais changer leur statut ni les compter comme réalisés.
- const paidParts=new Set(current.filter(r=>['CP','RTT'].includes(r.kind)).flatMap(r=>r.part==='FULL'?['AM','PM']:[r.part]));
+ const paidParts=new Set(current.filter(r=>['CP','RTT','RECUP'].includes(r.kind)).flatMap(r=>r.part==='FULL'?['AM','PM']:[r.part]));
  const plannedHalf=!booked.length && paidParts.size===1;
  const calendarHalf=booked.length===1 || plannedHalf;
  const half=!absent && (calendarHalf || (!booked.length && day?.dayType==='half'));

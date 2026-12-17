@@ -13,7 +13,7 @@ export function summaryHours(days,absences,start,end){
  return {total,delta,completed,incomplete,provisional,uncertain:unresolved.size};
 }
 export function summaryLeave(absences,start,end){
- const v={CP:{confirmed:0,planned:0},RTT:{confirmed:0,planned:0},AUTRE:{confirmed:0,planned:0}};
+ const v={CP:{confirmed:0,planned:0},RTT:{confirmed:0,planned:0},MALADIE:{confirmed:0,planned:0},RECUP:{confirmed:0,planned:0},AUTRE:{confirmed:0,planned:0}};
  for(const a of absences.filter(a=>a.status!=='cancelled'))for(const entry of absenceDays(a))if(entry.date>=start&&entry.date<=end)v[a.kind][a.status]+=fraction(entry.part);
  return v;
 }
