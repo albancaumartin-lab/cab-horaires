@@ -1,4 +1,4 @@
-import {validate} from './core.js';
+import {validate,maxPunches} from './core.js';
 import {validateAbsence,absenceDays,hasOverlap,dayContext} from './calendar.js';
 import {validateGrant,validateExceptional} from './rights.js';
 import {validatePlace} from './places.js';
@@ -43,7 +43,7 @@ export function save(db,date,times,reason,expectedVersion=0) {
         const ctx=dayContext(date,old,ra.result);
         if(ctx.incompatible&&!reason){cause='Vérifiez les anciens pointages par une correction auditée avant de poursuivre.';tx.abort();return;}
         if(!ctx.isWorking && !old?.times?.length){cause=`Pointage non disponible : ${ctx.off||'absence confirmée'}.`;tx.abort();return;}
-        if(times.length>(ctx.half?2:4)){cause='La journée est une demi-journée : deux pointages maximum.';tx.abort();return;}
+        if(times.length>maxPunches(ctx.mode)){cause=ctx.half?'Demi-journée : six pointages maximum.':'Huit pointages maximum.';tx.abort();return;}
         const stamp=new Date().toISOString();
         days.put({...old,date,times,punchMode:ctx.mode,...(reason?{historyIssues:[]}:{}),version:expectedVersion+1,updatedAt:stamp});
         tx.objectStore('audit').add({date,at:stamp,type:reason?'correction':'pointage',reason:reason||null,before,after:times,beforeMode:old?.punchMode||old?.dayType||'full',afterMode:ctx.mode});
@@ -68,7 +68,7 @@ export function setPlace(db,date,place,expectedVersion=0){
     // Demi-journée ASA après une arrivée et un départ : ces deux pointages deviennent ceux de la demi-journée travaillée.
     if(n===2&&dayContext(date,{...next,punchMode:'half'},a.target.result).half&&!dayContext(date,old,a.target.result).half)next.punchMode='half';
     const after=dayContext(date,next,a.target.result);
-    if(n&&(after.absent||after.incompatible||n>(after.half?2:4))){
+    if(n&&(after.absent||after.incompatible||n>maxPunches(after.mode))){
      cause=after.absent?'ASA sur la journée entière impossible : des pointages existent. Retirez-les par une correction, ou mettez l’ASA sur une demi-journée.':'ASA incompatible avec les pointages déjà saisis : corrigez d’abord la journée (conversion en demi-journée).';tx.abort();return;}
     days.put(next);
     tx.objectStore('audit').add({date,at:stamp,type:'lieu',reason:null,beforePlace:old?.place||null,afterPlace:next.place,before:old?.times||[],after:next.times});
@@ -155,7 +155,7 @@ export function validateBackup(raw,space){
   if(d.dayType!==undefined && !['full','half'].includes(d.dayType))throw Error('Type de journée sauvegardée incorrect.');
   if(d.punchMode!==undefined && !['full','half'].includes(d.punchMode))throw Error('Mode des pointages sauvegardés incorrect.');
   if(d.workPart!=null && (!['AM','PM'].includes(d.workPart)||d.dayType!=='half'))throw Error('Période de demi-journée sauvegardée incorrecte.');
-  if(d.dayType==='half'&&d.times.length>2)throw Error('Trop de pointages pour une demi-journée.');
+  if(d.dayType==='half'&&d.times.length>maxPunches('half'))throw Error('Trop de pointages pour une demi-journée.');
   if(d.place!==undefined)validatePlace(d.place);
   if(!Number.isInteger(d.version)||d.version<1||dates.has(d.date))throw Error('Doublon de date ou version de journée invalide.');
   dates.add(d.date);
@@ -171,7 +171,7 @@ export function validateBackup(raw,space){
  const grantKeys=new Set();for(const g of grants){validateGrant(g);const key=`${g.kind}/${g.vintage}`;if(grantKeys.has(key))throw Error('Deux attributions pour un même millésime dans la sauvegarde.');grantKeys.add(key);if(typeof g.id!=='string'||ids.has(g.id))throw Error('Attribution dupliquée ou invalide.');ids.add(g.id);}
  for(const x of exceptional){validateExceptional(x);if(typeof x.id!=='string'||ids.has(x.id))throw Error('Heure exceptionnelle dupliquée ou invalide.');ids.add(x.id);}
  for(const r of imports){if(!r||typeof r.id!=='string'||ids.has(r.id)||!Array.isArray(r.decisions)||!Array.isArray(r.warnings)||typeof r.importedAt!=='string')throw Error('Rapport import invalide.');ids.add(r.id);}
- for(const d of raw.days){const ctx=dayContext(d.date,d,absences);if(d.times.length && ctx.confirmed.length && (ctx.absent||d.times.length>(ctx.half?2:4)))throw Error(`Journée ${d.date} incompatible avec les absences confirmées.`);}
+ for(const d of raw.days){const ctx=dayContext(d.date,d,absences);if(d.times.length && ctx.confirmed.length && (ctx.absent||d.times.length>maxPunches(ctx.mode)))throw Error(`Journée ${d.date} incompatible avec les absences confirmées.`);}
  return {schema:3,space,days:raw.days,audit:raw.audit,absences,meta,grants,exceptional,imports};
 }
 export async function buildBackup(db,space){return {schema:3,space,exportedAt:new Date().toISOString(),...await readAll(db)};}
@@ -228,7 +228,7 @@ export function commitImport(db,proposals,report){
   const remaining=existingAbs.filter(a=>a.status!=='cancelled'&&!(a.start===p.date&&a.end===p.date));
   const planned=[...remaining,...(p.absence?[p.absence]:[])];
   const preview=dayContext(p.date,{date:p.date,times:p.times,dayType:p.mode,punchMode:p.mode,place:existingDays.find(d=>d.date===p.date)?.place},planned);
-  if((preview.absent&&p.times.length)||preview.incompatible||p.times.length>(preview.half?2:4)){
+  if((preview.absent&&p.times.length)||preview.incompatible||p.times.length>maxPunches(preview.mode)){
    why=`Pointages et absences incompatibles le ${p.date} : corrige d’abord l’historique source.`;tx.abort();return;
   }
  }

@@ -1,4 +1,4 @@
-import {validate,totals} from './core.js';
+import {validate,totals,isComplete} from './core.js';
 import {validateAbsence} from './calendar.js';
 
 const trim=v=>String(v??'').trim();
@@ -115,7 +115,7 @@ export function compareImport(entries,days,absences){
   // Une journée ne portant qu'un lieu de travail (sans horaire ni historique) reste une journée nouvelle pour l'import.
   const placeOnly=old&&!old.times?.length&&!old.historyKnownHours?.some(Boolean)&&!old.historyIssues?.length&&(old.dayType||old.punchMode||'full')===e.mode&&(old.workPart||null)===(e.workPart||null);
   const state=(!old||placeOnly)&&!existingAbs.length?'new':sameDay&&sameAbs?'identical':'conflict';
-  const pwa=!e.issues?.length&&e.times.length===(e.mode==='half'?2:4)?totals(e.times,e.mode).delta:null;
+  const pwa=!e.issues?.length&&isComplete(e.times.length,e.mode)?totals(e.times,e.mode).delta:null;
   comparisons.push({...e,state,old,existingAbs,pwaBalance:pwa,difference:e.excelBalance!==null&&pwa!==null?pwa-e.excelBalance:null});
  }
  return comparisons;

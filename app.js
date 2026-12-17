@@ -1,4 +1,4 @@
-import {START,LABELS,HALF_LABELS,validate,totals,duration} from './core.js';
+import {START,LABELS,HALF_LABELS,validate,totals,duration,maxPunches,isComplete,punchLabel,requiredPunches} from './core.js';
 import {KINDS,PARTS,STATUSES,dayContext,monthMatrix,periodMonths,holidayName,nonWorkingReason,absenceDays,countAbsence,validateAbsence,fraction,dateStep} from './calendar.js';
 import {PLACES,applyPlace,placeSummary,countPlaces} from './places.js';
 import {openStore,readAll,save,setPlace,changeDayType,putAbsence,buildBackup,validateBackup,restoreBackup} from './store.js';
@@ -33,7 +33,7 @@ async function confirmation(title,text){$('confirmTitle').textContent=title;$('c
 function addLines(container,items){container.replaceChildren(...items.map(([name,value])=>row(name,value)));}
 function renderForecastHome(result,needsReview){
  const selected=$('date').value, now=localDate(), contextToday=selected===now;
- const complete=!needsReview&&context.isWorking&&day.times.length===(context.half?2:4)&&result.work!==null;
+ const complete=!needsReview&&context.isWorking&&isComplete(day.times.length,context.mode)&&result.work!==null;
  const forecastAllowed=!needsReview&&!context.uncertain&&context.isWorking&&day.times.length>0&&(complete||contextToday);
  const currentMin=Number(localTime().slice(0,2))*60+Number(localTime().slice(3,5));
  const estimated=forecastAllowed?estimatedDeparture(day.times,context.mode,context.target):null;
@@ -61,16 +61,18 @@ function renderForecastHome(result,needsReview){
  const recup=recupLedger(records.exceptional,records.absences,now),showRecup=Boolean(recup.earned||recup.taken||recup.reserved);
  $('remainingRecupLabel').hidden=$('remainingRecup').hidden=!showRecup;$('remainingRecup').textContent=`${recup.available.toLocaleString('fr-FR')} j`;
  $('punchStatus').textContent=$('state').textContent;
- const labels=context.half?HALF_LABELS:LABELS;
- const titles=context.half?['Arrivée','Départ']:['Arrivée matin','Départ midi','Reprise après-midi','Départ soir'];
+ const base=context.half?['Arrivée','Départ']:['Arrivée matin','Départ midi','Reprise après-midi','Départ soir'],n=day.times.length;
+ // Après le départ, une case « Retour » permet de rouvrir une période (réunion du soir, rendez-vous…).
+ const slots=Math.min(maxPunches(context.mode),Math.max(base.length,n%2?n+1:n+(n>=base.length?1:0)));
+ const titles=Array.from({length:slots},(_,i)=>i<base.length?base[i]:punchLabel(i,context.mode));
  const grid=$('punchGrid');
  grid.replaceChildren(...titles.map((title,i)=>{
   const btn=document.createElement('button');btn.type='button';btn.className='punch-slot';
   const done=Boolean(day.times[i]);btn.classList.toggle('recorded',done);
   const active=!done&&i===day.times.length&&context.isWorking&&!context.incompatible&&!needsReview;
-  btn.classList.toggle('next',active);btn.disabled=!active;
+  btn.classList.toggle('next',active&&!isComplete(n,context.mode));btn.classList.toggle('optional',active&&isComplete(n,context.mode));btn.disabled=!active;
   const label=document.createElement('span');label.textContent=title;
-  const value=document.createElement('strong');value.textContent=done?day.times[i]:active?'Pointer':'En attente';
+  const value=document.createElement('strong');value.textContent=done?day.times[i]:active?(isComplete(n,context.mode)?'Si tu reviens':'Pointer'):'En attente';
   btn.append(label,value);
   btn.addEventListener('click',()=>{
    if(selected!==localDate()){
@@ -85,11 +87,11 @@ function renderForecastHome(result,needsReview){
 function renderHome(){
  day=lookup($('date').value);context=dayContext(day.date,day,records.absences);
  const labels=context.half?HALF_LABELS:LABELS;
- const canPunch=context.isWorking && !context.incompatible && day.times.length<labels.length;
+ const canPunch=context.isWorking && !context.incompatible && day.times.length<maxPunches(context.mode);
  $('dayType').value=context.half?'half':'full';$('dayType').disabled=Boolean(context.off||context.confirmed.length||context.calendarHalf);
  const needsReview=context.incompatible||Boolean(day.historyIssues?.length);
  const result=reviewedTotals(day,context);
- const status=needsReview?'À VÉRIFIER':context.off?context.off:context.absent?(context.asa.length===2?'ASA':'Absence'):day.times.length===labels.length?'TERMINÉE':day.times.length?'EN COURS':'À COMMENCER';
+ const status=needsReview?'À VÉRIFIER':context.off?context.off:context.absent?(context.asa.length===2?'ASA':'Absence'):isComplete(day.times.length,context.mode)?'TERMINÉE':day.times.length?'EN COURS':'À COMMENCER';
  $('state').textContent=status;renderForecastHome(result,needsReview);$('work').textContent=duration(result.work);$('delta').textContent=context.uncertain?'—':duration(result.delta,true);
  $('objective').textContent=`Objectif : ${duration(context.target)}`;
  let notice=[];if(context.half)notice.push('Demi-journée de travail'+(context.workPart?' · '+PARTS[context.workPart]:''));
@@ -103,8 +105,8 @@ function renderHome(){
  if(context.all.length)notice.push(context.all.map(x=>`${x.label} (${PARTS[x.part]} · ${x.status==='planned'?'prévue':'réalisée'})`).join(' ; '));
  $('dayNotice').textContent=notice.join(' · ')||'Les résultats deviennent définitifs lorsque tous les pointages sont présents.';
  renderPending();renderPlace();
- $('timeline').replaceChildren(...(context.incompatible&&day.times.length>2?LABELS:labels).map((label,i)=>{const li=document.createElement('li');if(day.times[i])li.className='done';const title=document.createElement('span');title.textContent=`0${i+1} · ${label}`;const time=document.createElement('strong');time.textContent=day.times[i]||'—';li.append(title,time);return li;}));
- $('punchButton').disabled=!canPunch;$('punchButton').textContent=context.incompatible?'Corriger les anciens pointages':!context.isWorking?'Pointage non disponible':!canPunch?'Journée complète':`Confirmer : ${labels[day.times.length].toLowerCase()}`;
+ $('timeline').replaceChildren(...(context.incompatible&&day.times.length>2?LABELS:Array.from({length:Math.max(labels.length,day.times.length)},(_,i)=>punchLabel(i,context.mode))).map((label,i)=>{const li=document.createElement('li');if(day.times[i])li.className='done';const title=document.createElement('span');title.textContent=`0${i+1} · ${label}`;const time=document.createElement('strong');time.textContent=day.times[i]||'—';li.append(title,time);return li;}));
+ $('punchButton').disabled=!canPunch;$('punchButton').textContent=context.incompatible?'Corriger les anciens pointages':!context.isWorking?'Pointage non disponible':!canPunch?'Journée complète':`Confirmer : ${punchLabel(day.times.length,context.mode).toLowerCase()}`;
  $('edit').disabled=!day.times.length;
  $('pauseDisplay').textContent=context.half?'Demi-journée : arrivée et départ, sans pause déduite':`Pause réelle : ${duration(result.pause)}`;
  $('alert').hidden=result.pause===null||result.pause>=45;
@@ -132,7 +134,7 @@ function renderPlace(){
 $('placePeriods').onclick=e=>{const b=e.target.closest('button[data-period]');if(!b||b.disabled)return;placePeriod=b.dataset.period;renderPlace();};
 function renderPending(){
  const now=localDate(),tasks=[];
- for(const d of records.days){if(d.date>=now||(!d.times.length&&!d.historyKnownHours?.some(Boolean)&&!d.historyIssues?.length))continue;const c=dayContext(d.date,d,records.absences);if(c.isWorking&&(c.incompatible||d.times.length<(c.half?2:4)||d.historyIssues?.length))tasks.push({date:d.date,text:`${d.date} · Pointages incomplets`});}
+ for(const d of records.days){if(d.date>=now||(!d.times.length&&!d.historyKnownHours?.some(Boolean)&&!d.historyIssues?.length))continue;const c=dayContext(d.date,d,records.absences);if(c.isWorking&&(c.incompatible||!isComplete(d.times.length,c.mode)||d.historyIssues?.length))tasks.push({date:d.date,text:`${d.date} · Pointages incomplets`});}
  for(const a of records.absences){if(a.status==='planned'&&a.start<now)tasks.push({date:a.start,text:`${a.start} · Absence prévue à confirmer (${KINDS[a.kind]})`});
  if(a.status==='confirmed'&&a.kind==='AUTRE')tasks.push({date:a.start,text:`${a.start} · Règle RH à préciser (${a.label})`});}
  for(const m of recupLedger(records.exceptional,records.absences,now).open)tasks.push({date:m.date,text:`${m.date} · Récupération de ${m.remaining.toLocaleString('fr-FR')} j à prendre avant le ${m.overdue?m.limit+' (délai de 2 semaines dépassé, 4 max avec accord)':m.deadline}`});
@@ -145,7 +147,7 @@ function renderPending(){
 function dayStatus(date){const d=lookup(date),c=dayContext(date,d,records.absences);if(c.off)return {name:c.off,kind:'off'};
  if(c.absent)return {name:c.asa.length===2?'ASA':c.asa.length?'Absence et ASA':'Absence confirmée',kind:'confirmed'};
  if(c.incompatible)return {name:'Anciens pointages à vérifier',kind:'incomplete'};
- if(d.times.length||d.historyKnownHours?.some(Boolean)||d.historyIssues?.length){const complete=d.times.length===(c.half?2:4)&&!d.historyIssues?.length;return {name:(complete?'Journée terminée':'Pointages incomplets')+(c.planned.length?' · Absence prévue à confirmer':''),kind:complete?(c.planned.length?'planned':'complete'):'incomplete'};}
+ if(d.times.length||d.historyKnownHours?.some(Boolean)||d.historyIssues?.length){const complete=isComplete(d.times.length,c.mode)&&!d.historyIssues?.length;return {name:(complete?'Journée terminée':'Pointages incomplets')+(c.planned.length?' · Absence prévue à confirmer':''),kind:complete?(c.planned.length?'planned':'complete'):'incomplete'};}
  if(c.confirmed.length)return {name:'Demi-journée d’absence confirmée',kind:'confirmed'};
  if(c.planned.length)return {name:'Absence prévue',kind:'planned'};
  return {name:'Aucun pointage',kind:''};
@@ -265,9 +267,9 @@ $('date').onchange=()=>{message('');$('time').value=localTime();try{validate($('
 $('punch').onsubmit=async e=>{e.preventDefault();try{
  const snapshot=structuredClone(day),database=db,time=$('time').value,ctx=dayContext(snapshot.date,snapshot,records.absences);
  if(!ctx.isWorking)throw Error('Cette journée n’est pas ouverte au pointage.');
- if(snapshot.times.length>=(ctx.half?2:4))throw Error('Journée déjà terminée.');
+ if(snapshot.times.length>=maxPunches(ctx.mode))throw Error('Nombre maximal de pointages atteint : utilise la correction.');
  validate(snapshot.date,[...snapshot.times,time]);
- const label=(ctx.half?HALF_LABELS:LABELS)[snapshot.times.length];
+ const label=punchLabel(snapshot.times.length,ctx.mode);
  const quick=quickPunch;quickPunch=false;
  if(!quick&&!await confirmation(label,`${snapshot.date} à ${time}. Enregistrer ce pointage ?`))return;
  await save(database,snapshot.date,[...snapshot.times,time],null,snapshot.version);
@@ -319,7 +321,7 @@ $('typeForm').onsubmit=async e=>{e.preventDefault();try{
  }catch(error){$('typeError').textContent=error.message;$('typeError').hidden=false;}
 };
 function showEditor(){
- const contextNow=dayContext(day.date,day,records.absences),labels=contextNow.half?(day.times.length>2?[...HALF_LABELS,'Ancien pointage 3 à retirer','Ancien pointage 4 à retirer']:HALF_LABELS):LABELS;
+ const contextNow=dayContext(day.date,day,records.absences),labels=contextNow.incompatible&&day.times.length>2?[...HALF_LABELS,'Ancien pointage 3 à retirer','Ancien pointage 4 à retirer']:Array.from({length:Math.min(maxPunches(contextNow.mode),Math.max(requiredPunches(contextNow.mode),day.times.length+(isComplete(day.times.length,contextNow.mode)?2:day.times.length%2)))},(_,i)=>punchLabel(i,contextNow.mode));
  $('editor').querySelector('p').textContent=contextNow.incompatible?'Vérifiez l’arrivée et le départ réels dans les deux premières cases ; videz les éventuels anciens pointages suivants. Le journal conservera tous les anciens horaires et le motif.':'Horaires dans l’ordre, sans case vide entre deux heures. Tu peux retirer les derniers pointages.';
  $('editTimes').replaceChildren(...labels.map((label,i)=>{const l=document.createElement('label');l.textContent=label;const input=document.createElement('input');input.type='time';input.step=60;input.value=day.times[i]||'';l.append(input);return l;}));
  $('reason').value='';$('editError').textContent='';$('editor').showModal();

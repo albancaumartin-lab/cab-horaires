@@ -75,7 +75,7 @@ export function dayContext(date,day,absences=[]){
  const absencePart=calendarHalf?(booked[0]||[...paidParts][0]):null;
  // D'anciens pointages V0.4 peuvent avoir été saisis avec les quatre libellés.
  // Les conserver visibles et exiger une correction auditée avant interprétation.
- const incompatible=half && (day?.times?.length>2 || (day?.times?.length>=2 && day?.dayType!=='half' && day?.punchMode!=='half'));
+ const incompatible=half && day?.times?.length>=2 && day?.dayType!=='half' && day?.punchMode!=='half';
  return {off,absent,leaveAbsent,asa,half,uncertain,calendarHalf,plannedHalf,incompatible,workPart:absencePart==='AM'?'PM':absencePart==='PM'?'AM':half?(day?.workPart||null):null,
   mode:half?'half':'full',target:uncertain?null:off||absent?0:half?TARGET/2:TARGET,
   confirmed,planned:current.filter(r=>r.status==='planned'),all:current,
