@@ -17,6 +17,7 @@ const newId=()=>crypto.randomUUID();
 const option=(value,label)=>{const el=document.createElement('option');el.value=value;el.textContent=label;return el;};
 function message(error){$('message').textContent=error?.message||error||'';}
 function row(name,value){const el=document.createElement('div');el.className='data-row';const left=document.createElement('span'),right=document.createElement('strong');left.textContent=name;right.textContent=value;el.append(left,right);return el;}
+let quickPunch=false;
 let db,records={days:[],audit:[],absences:[],meta:[],grants:[],exceptional:[],imports:[]},day,context,epoch=0,tab='home',pickedDate='';
 let calY,calM,bilanY,bilanM,bilanMode='month',pendingRestore=null,editingAbsence=null;
 const startToday=localDate()<START?START:localDate();
@@ -38,8 +39,9 @@ function renderForecastHome(result,needsReview){
  const estimated=forecastAllowed?estimatedDeparture(day.times,context.mode,context.target):null;
  const projected=forecastAllowed?(complete?result.work:projectedWork(day.times,context.mode,currentMin)):null;
  const simulatedDelta=projected===null?null:projected-context.target;
- const baseMonth=summaryHours(records.days,records.absences,`${selected.slice(0,7)}-01`,selected).delta;
  const baseYear=summaryHours(records.days,records.absences,`${selected.slice(0,4)}-01-01`,selected).delta;
+ const weekday=(new Date(selected+'T12:00:00Z').getUTCDay()+6)%7,monday=dateStep(selected,-weekday);
+ const baseWeek=summaryHours(records.days,records.absences,monday<START?START:monday,selected).delta;
  const projectedExtra=!complete&&simulatedDelta!==null?simulatedDelta:0;
  $('departTitle').textContent=complete?'Départ enregistré':'Heure de départ estimée';
  $('estimatedDeparture').textContent=formatClock(estimated);
@@ -48,8 +50,9 @@ function renderForecastHome(result,needsReview){
  if(!complete&&contextToday&&day.times.length>=3&&estimated!==null&&currentMin>=estimated)extra=` Objectif atteint depuis ${duration(currentMin-estimated)}.`;
  $('estimateNotice').textContent=forecastNotice+extra;
  $('forecastDelta').textContent=duration(simulatedDelta,true);
- $('forecastAnnual').textContent=simulatedDelta===null?'—':duration(baseYear+projectedExtra,true);
- $('forecastMonthly').textContent=simulatedDelta===null?'—':duration(baseMonth+projectedExtra,true);
+ // Soldes affichés en permanence ; la journée en cours y est intégrée « si départ maintenant ».
+ $('forecastWeek').textContent=duration(baseWeek+projectedExtra,true);
+ $('forecastAnnual').textContent=duration(baseYear+projectedExtra,true);
  for(const kind of ['CP','RTT']){
   const grants=rightsLedger(records.grants,records.absences,now,'9999-12-31').filter(g=>g.kind===kind&&g.status==='confirmed'&&g.active);
   const field=$(kind==='CP'?'remainingCP':'remainingRTT');
@@ -74,8 +77,8 @@ function renderForecastHome(result,needsReview){
     message('Pour renseigner une journée passée ou future, utilise la saisie manuelle dans « Options et fiche détaillée ».');
     $('homeAdvanced').open=true;$('time').focus();return;
    }
-   $('time').value=localTime(); // Capture à la minute au clic, avant confirmation.
-   $('punch').requestSubmit();
+   $('time').value=localTime(); // Capture à la minute au clic.
+   quickPunch=true;$('punch').requestSubmit();
   });return btn;
  }));
 }
@@ -133,11 +136,11 @@ function renderPending(){
  for(const a of records.absences){if(a.status==='planned'&&a.start<now)tasks.push({date:a.start,text:`${a.start} · Absence prévue à confirmer (${KINDS[a.kind]})`});
  if(a.status==='confirmed'&&a.kind==='AUTRE')tasks.push({date:a.start,text:`${a.start} · Règle RH à préciser (${a.label})`});}
  for(const m of recupLedger(records.exceptional,records.absences,now).open)tasks.push({date:m.date,text:`${m.date} · Récupération de ${m.remaining.toLocaleString('fr-FR')} j à prendre avant le ${m.overdue?m.limit+' (délai de 2 semaines dépassé, 4 max avec accord)':m.deadline}`});
- if(v05?.renderBackupReminder() && records.days.length)tasks.push({date:now,text:'Sauvegarde JSON à vérifier (30 jours / première sauvegarde)'});
+ if(v05?.renderBackupReminder() && records.days.length)tasks.push({date:now,tab:'backup',text:'Sauvegarde à faire (rappel hebdomadaire) : Envoyer la sauvegarde'});
  for(const issue of rightsIssues(records.grants,records.absences).slice(0,4))tasks.push({date:now,text:'Droits CP/RTT : '+issue});
  tasks.sort((a,b)=>a.date.localeCompare(b.date));$('pendingCard').hidden=!tasks.length;
  $('pendingCount').textContent=tasks.length+' élément(s)';
- $('pendingList').replaceChildren(...tasks.map(task=>{const button=document.createElement('button');button.className='secondary wide';button.textContent=task.text+' →';button.onclick=()=>{[calY,calM]=task.date.split('-').map(Number);pickedDate=task.date;renderCalendar();showTab('calendar');};return button;}));
+ $('pendingList').replaceChildren(...tasks.map(task=>{const button=document.createElement('button');button.className='secondary wide';button.textContent=task.text+' →';button.onclick=task.tab==='backup'?()=>{showTab('settings');$('settingSection').value='backup';switchSettings('backup');}:()=>{[calY,calM]=task.date.split('-').map(Number);pickedDate=task.date;renderCalendar();showTab('calendar');};return button;}));
 }
 function dayStatus(date){const d=lookup(date),c=dayContext(date,d,records.absences);if(c.off)return {name:c.off,kind:'off'};
  if(c.absent)return {name:c.asa.length===2?'ASA':c.asa.length?'Absence et ASA':'Absence confirmée',kind:'confirmed'};
@@ -265,10 +268,15 @@ $('punch').onsubmit=async e=>{e.preventDefault();try{
  if(snapshot.times.length>=(ctx.half?2:4))throw Error('Journée déjà terminée.');
  validate(snapshot.date,[...snapshot.times,time]);
  const label=(ctx.half?HALF_LABELS:LABELS)[snapshot.times.length];
- if(!await confirmation(label,`${snapshot.date} à ${time}. Enregistrer ce pointage ?`))return;
+ const quick=quickPunch;quickPunch=false;
+ if(!quick&&!await confirmation(label,`${snapshot.date} à ${time}. Enregistrer ce pointage ?`))return;
  await save(database,snapshot.date,[...snapshot.times,time],null,snapshot.version);
- message('Pointage enregistré.');await refresh();
- }catch(err){message(err);await refresh().catch(()=>{});}};
+ message('');await refresh();
+ showUndo(`${label} · ${time} enregistré`,async()=>{await save(database,snapshot.date,snapshot.times,'Annulation immédiate du pointage',snapshot.version+1);await refresh();message('Pointage annulé (inscrit au journal).');});
+ }catch(err){quickPunch=false;message(err);await refresh().catch(()=>{});}};
+let undoTimer=null,undoAction=null;
+function showUndo(text,action){clearTimeout(undoTimer);undoAction=action;$('undoText').textContent=text;$('undoToast').hidden=false;undoTimer=setTimeout(()=>{$('undoToast').hidden=true;undoAction=null;},10000);}
+$('undoButton').onclick=async()=>{const action=undoAction;undoAction=null;clearTimeout(undoTimer);$('undoToast').hidden=true;if(action)try{await action();}catch(err){message(err);await refresh().catch(()=>{});}};
 let typeConversion=null;
 $('dayType').onchange=async()=>{
  const desired=$('dayType').value,old=structuredClone(day);
@@ -368,6 +376,13 @@ $('absenceForm').onsubmit=async e=>{e.preventDefault();try{
  }catch(e){$('absenceError').textContent=e.message;}};
 $('persist').onclick=async()=>{try{const ok=await navigator.storage?.persist?.();await storage();message(ok?'Conservation durable accordée.':'Conservation durable non accordée : utiliser régulièrement les sauvegardes JSON.');}catch(e){message(e);}};
 function downloadJSON(data){const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=`Suivi_Horaire_CAB_${localDate()}_${localTime().replace(':','')}_${space()}.json`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);}
+$('shareBackup').onclick=async()=>{try{
+ const data=await buildBackup(db,space()),name=`Suivi_Horaire_CAB_${localDate()}_${localTime().replace(':','')}_${space()}.json`;
+ const file=new File([JSON.stringify(data,null,2)],name,{type:'application/json'});
+ if(!navigator.canShare?.({files:[file]})){downloadJSON(data);v05.markBackupPending();message('Partage indisponible sur ce navigateur : fichier téléchargé. Vérifie sa présence puis confirme.');return;}
+ await navigator.share({files:[file],title:'Sauvegarde CAB Suivi horaire'});
+ await v05.recordBackup();message('Sauvegarde envoyée.');
+}catch(e){if(e?.name==='AbortError')message('Envoi annulé : aucune sauvegarde enregistrée.');else message(e);}};
 $('backup').onclick=async()=>{try{const data=await buildBackup(db,space());downloadJSON(data);v05.markBackupPending();message('Téléchargement de sauvegarde demandé. Vérifie la présence du fichier JSON avant toute restauration ou suppression.');}catch(e){message(e);}};
 $('restoreFile').onchange=async()=>{
  $('restoreButton').disabled=true;pendingRestore=null;const f=$('restoreFile').files?.[0];if(!f){$('restorePreview').textContent='Aucun fichier sélectionné.';return;}

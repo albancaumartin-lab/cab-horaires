@@ -63,7 +63,7 @@ export function installV05({$,getDB,getRecords,refresh,confirmation,message,spac
  function renderBackupReminder(){const d=getRecords(),raw=d.meta.find(m=>m.key==='lastBackupVerified')?.value;
   $('backupLast').textContent=raw?`Dernière sauvegarde vérifiée : ${new Date(raw).toLocaleString('fr-FR')}`:'Aucune sauvegarde encore vérifiée dans cet espace.';
   const elapsed=raw?(Date.now()-Date.parse(raw))/86400000:Infinity;
-  const imported=d.meta.find(m=>m.key==='lastExcelImport')?.value;return elapsed>=30 || (!raw&&d.days.length>0) || Boolean(imported&&(!raw||Date.parse(imported)>Date.parse(raw)));
+  const imported=d.meta.find(m=>m.key==='lastExcelImport')?.value;return elapsed>=7 || (!raw&&d.days.length>0) || Boolean(imported&&(!raw||Date.parse(imported)>Date.parse(raw)));
  }
  async function onExcelFile(){
   try{
@@ -157,6 +157,7 @@ export function installV05({$,getDB,getRecords,refresh,confirmation,message,spac
   message('Export CSV demandé (journées, absences, droits et heures exceptionnelles). Le JSON reste nécessaire pour une restauration.');
  };
  function render(){renderGrants();renderImports();renderExceptional();renderBackupReminder();}
- return {render,markBackupPending,renderBackupReminder};
+ async function recordBackup(){await setMeta(getDB(),'lastBackupVerified',new Date().toISOString());backupRequested=false;$('backupVerified').disabled=true;await refresh();}
+ return {render,markBackupPending,renderBackupReminder,recordBackup};
 }
 

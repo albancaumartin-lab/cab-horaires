@@ -67,3 +67,7 @@ h3{font-size:15px;margin:18px 0 10px} .table-scroll{overflow-x:auto;max-height:4
 .place-choices .place-chip.active{background:#8be2c7;color:#102b28;border-color:#8be2c7}
 .place-choices .place-chip.clear{background:transparent;color:#b6c8d3;border-style:dashed}
 .place-panel button:disabled{opacity:.45;cursor:default}
+
+.brand-sub{font-size:11px;color:#a9c0ce;letter-spacing:.4px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:30;display:flex;align-items:center;gap:14px;background:#edf3f6;color:#102b28;border-radius:12px;padding:10px 12px 10px 16px;box-shadow:0 6px 24px rgba(0,0,0,.4);font-size:14px;font-weight:600;width:max-content;max-width:calc(100% - 24px);white-space:nowrap}
+.toast button{min-height:36px;padding:6px 14px;margin:0;background:#102b28;color:#8be2c7}
